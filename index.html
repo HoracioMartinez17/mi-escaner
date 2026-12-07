@@ -125,7 +125,7 @@ let queue = [];              // imágenes pendientes de la galería
 let srcImg = null;           // canvas de la foto actual (reducida)
 let corners = null;          // 4 esquinas en coords de srcImg: TL, TR, BR, BL
 let warped = null;           // canvas recortado y enderezado
-let rotation = 0;
+let rotation = 0, autoRot = { deg: 0 };
 let filter = "orig";
 const MAX_SRC = 2200, MAX_OUT = 1800;
 
@@ -250,6 +250,7 @@ $("btnFilterCancel").onclick = () => cancelPhoto();
 $("btnCropOk").onclick = async () => {
   busy(true, "Enderezando la hoja…"); await nextFrame();
   warped = warp(srcImg, corners);
+  autoRot = autoOrient(warped); rotation = autoRot.deg;
   filter = "orig"; markFilter(); await updatePreview();
   busy(false); show("sFilter");
 };
@@ -281,6 +282,67 @@ function homography(from, to) {   // resuelve H (8 incógnitas) que lleva from -
     [A[c],A[p]] = [A[p],A[c]]; [B[c],B[p]] = [B[p],B[c]];
     for (let r = 0; r < 8; r++) if (r !== c) { const f = A[r][c]/A[c][c]; for (let k = c; k < 8; k++) A[r][k] -= f*A[c][k]; B[r] -= f*B[c]; } }
   return B.map((b, i) => b / A[i][i]);
+}
+
+// ---------- Orientación automática ----------
+// Detecta si las líneas de texto van en horizontal o vertical, y si la hoja está del revés
+// (las letras con palo hacia arriba como b, d, h, l, t son más comunes que las de palo hacia abajo).
+function inkMask(c) {
+  const s = Math.min(1, 700 / Math.max(c.width, c.height));
+  const t = document.createElement("canvas"); t.width = Math.max(8, Math.round(c.width*s)); t.height = Math.max(8, Math.round(c.height*s));
+  t.getContext("2d").drawImage(c, 0, 0, t.width, t.height);
+  const f = applyFilter(t, "docbin"), w = f.width, h = f.height, d = f.getContext("2d").getImageData(0, 0, w, h).data;
+  const m = new Uint8Array(w*h); for (let i = 0; i < w*h; i++) m[i] = d[i*4] < 110 ? 1 : 0;
+  // quitar márgenes (bordes de la foto) y líneas largas de tabla
+  const mx = Math.round(w*.03), my = Math.round(h*.03);
+  for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) if (x < mx || y < my || x >= w-mx || y >= h-my) m[y*w+x] = 0;
+  const kill = new Uint8Array(w*h), LH = w/8, LV = h/8;
+  for (let y = 0; y < h; y++) { let x = 0; while (x < w) { if (!m[y*w+x]) { x++; continue; } let e = x; while (e < w && m[y*w+e]) e++; if (e-x > LH) for (let k = x; k < e; k++) kill[y*w+k] = 1; x = e; } }
+  for (let x = 0; x < w; x++) { let y = 0; while (y < h) { if (!m[y*w+x]) { y++; continue; } let e = y; while (e < h && m[e*w+x]) e++; if (e-y > LV) for (let k = y; k < e; k++) kill[k*w+x] = 1; y = e; } }
+  for (let i = 0; i < w*h; i++) if (kill[i]) m[i] = 0;
+  return { m, w, h };
+}
+function rowsOf(M, transpose) {   // suma de tinta por fila (o por columna si transpose)
+  const { m, w, h } = M, n = transpose ? w : h, r = new Float64Array(n);
+  for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) if (m[y*w+x]) r[transpose ? x : y]++;
+  return r;
+}
+function smear(M, horiz, gap) {     // une letras cercanas en la dirección indicada (las líneas se vuelven bandas)
+  const { m, w, h } = M, o = new Uint8Array(m), n = horiz ? h : w, L = horiz ? w : h;
+  for (let a = 0; a < n; a++) { let last = -1;
+    for (let k = 0; k < L; k++) { const i = horiz ? a*w+k : k*w+a; if (!m[i]) continue;
+      if (last >= 0 && k - last <= gap) for (let j = last+1; j < k; j++) o[horiz ? a*w+j : j*w+a] = 1; last = k; } }
+  return { m: o, w, h };
+}
+function lineScore(M, horiz) {     // qué tan "a rayas" queda el perfil tras unir en esa dirección
+  const r = rowsOf(smear(M, horiz, Math.round(Math.max(M.w, M.h) * .025)), !horiz);
+  let mean = 0; for (const v of r) mean += v; mean /= r.length || 1; if (!mean) return 0;
+  let v2 = 0; for (const v of r) v2 += (v-mean)*(v-mean); return Math.sqrt(v2 / r.length) / mean;
+}
+function ascScore(r) {            // >0: derecho, <0: del revés
+  let mx = 0; for (const v of r) mx = Math.max(mx, v); const thr = mx * .06; let sc = 0, tot = 0, i = 0;
+  while (i < r.length) {
+    if (r[i] <= thr) { i++; continue; } let e = i; while (e < r.length && r[e] > thr) e++;
+    if (e - i >= 5) { let bm = 0; for (let k = i; k < e; k++) bm = Math.max(bm, r[k]);
+      let a = i; while (r[a] < bm*.5) a++; let b = e-1; while (r[b] < bm*.5) b--;
+      let up = 0, dn = 0; for (let k = i; k < a; k++) up += r[k]; for (let k = b+1; k < e; k++) dn += r[k];
+      sc += up - dn; tot += up + dn; }
+    i = e;
+  }
+  return tot ? sc / tot : 0;
+}
+function autoOrient(c) {
+  try {
+    const M = inkMask(c), rows = rowsOf(M, false), cols = rowsOf(M, true);
+    const hs = lineScore(M, true), vs = lineScore(M, false);
+    const sideways = vs > hs * 1.15;
+    if (!sideways && hs < vs * 1.15) return { deg: 0, sure: false };
+    if (!sideways) { const a = ascScore(rows); return { deg: a < -.06 ? 180 : 0, sure: Math.abs(a) > .06 }; }
+    // texto en vertical: girado 90 (leer de arriba abajo) o 270
+    const a = ascScore(cols);   // tras girar 90° a la derecha, las columnas pasan a ser las filas
+    if (Math.abs(a) > .06) return { deg: a > 0 ? 90 : 270, sure: true };
+    return { deg: +(localStorage.getItem("ladoPreferido") || 90), sure: false };
+  } catch (e) { return { deg: 0, sure: false }; }
 }
 
 // ---------- Filtros ----------
@@ -315,7 +377,10 @@ function applyFilter(c, f) {
   bx.imageSmoothingEnabled = true; bx.imageSmoothingQuality = "high"; bx.filter = "blur(" + Math.round(W/60) + "px)"; bx.drawImage(t, 0, 0, W, H);
   const bg = bx.getImageData(0, 0, W, H).data;
   for (let i = 0; i < d.length; i += 4) {
-    if (f === "doc") {
+    if (f === "docbin") {
+      const g = d[i]*.3 + d[i+1]*.59 + d[i+2]*.11, gb = Math.max(1, bg[i]*.3 + bg[i+1]*.59 + bg[i+2]*.11);
+      d[i] = d[i+1] = d[i+2] = g / gb < .72 ? 0 : 255;
+    } else if (f === "doc") {
       const g = d[i]*.3 + d[i+1]*.59 + d[i+2]*.11, gb = Math.max(1, bg[i]*.3 + bg[i+1]*.59 + bg[i+2]*.11);
       let v = clamp(g / gb, 0, 1);            // 1 = papel, <1 = tinta
       v = clamp((v - .3) / .62, 0, 1);        // blanquea el papel, conserva grises
@@ -330,6 +395,7 @@ function applyFilter(c, f) {
 
 // ---------- Guardar página ----------
 $("btnKeep").onclick = () => {
+  if (autoRot.deg % 180 && rotation % 180) try { localStorage.setItem("ladoPreferido", String(rotation)); } catch {}
   const th = document.createElement("canvas"), s = 360 / Math.max(processed.width, processed.height);
   th.width = processed.width*s; th.height = processed.height*s; th.getContext("2d").drawImage(processed, 0, 0, th.width, th.height);
   pages.push({ canvas: processed, thumb: th.toDataURL("image/jpeg", .7) });
