@@ -96,9 +96,9 @@
   <!-- Pantalla 3: filtro -->
   <section id="sFilter" class="screen">
     <div class="filters">
-      <button data-f="doc" class="sel">Documento</button>
+      <button data-f="orig" class="sel">Original</button>
+      <button data-f="doc">Documento</button>
       <button data-f="color">Color</button>
-      <button data-f="orig">Original</button>
     </div>
     <div class="row">
       <button class="btn grey small" id="btnRotate">↻ Girar</button>
@@ -126,7 +126,7 @@ let srcImg = null;           // canvas de la foto actual (reducida)
 let corners = null;          // 4 esquinas en coords de srcImg: TL, TR, BR, BL
 let warped = null;           // canvas recortado y enderezado
 let rotation = 0;
-let filter = "doc";
+let filter = "orig";
 const MAX_SRC = 2200, MAX_OUT = 1800;
 
 const $ = id => document.getElementById(id);
@@ -250,7 +250,7 @@ $("btnFilterCancel").onclick = () => cancelPhoto();
 $("btnCropOk").onclick = async () => {
   busy(true, "Enderezando la hoja…"); await nextFrame();
   warped = warp(srcImg, corners);
-  filter = "doc"; markFilter(); await updatePreview();
+  filter = "orig"; markFilter(); await updatePreview();
   busy(false); show("sFilter");
 };
 $("btnRecrop").onclick = () => { show("sCrop"); setupCrop(); };
