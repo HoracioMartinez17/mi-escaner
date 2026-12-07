@@ -290,11 +290,11 @@ function applyFilter(c, f) {
     if (f === "doc") {
       const g = d[i]*.3 + d[i+1]*.59 + d[i+2]*.11, gb = Math.max(1, bg[i]*.3 + bg[i+1]*.59 + bg[i+2]*.11);
       let v = clamp(g / gb, 0, 1);            // 1 = papel, <1 = tinta
-      v = clamp((v - .55) / .35, 0, 1);       // contraste fuerte
-      v = Math.pow(v, 1.6) * 255;
+      v = clamp((v - .3) / .62, 0, 1);        // blanquea el papel, conserva grises
+      v = Math.pow(v, 1.15) * 255;
       d[i] = d[i+1] = d[i+2] = v;
     } else {  // color mejorado: blanquear el papel y avivar colores
-      for (let ch = 0; ch < 3; ch++) { let v = clamp(d[i+ch] / Math.max(1, bg[i+ch]), 0, 1); v = clamp((v - .25) / .7, 0, 1); d[i+ch] = Math.pow(v, 1.3) * 255; }
+      for (let ch = 0; ch < 3; ch++) { let v = clamp(d[i+ch] / Math.max(1, bg[i+ch]), 0, 1); v = clamp((v - .1) / .82, 0, 1); d[i+ch] = Math.pow(v, 1.05) * 255; }
     }
   }
   x.putImageData(img, 0, 0); return o;
