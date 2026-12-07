@@ -14,6 +14,7 @@
   * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
   html, body { margin: 0; height: 100%; font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; background: #f2f5f9; color: #1b2430; }
   body { display: flex; flex-direction: column; }
+  body.editing header { display: none; }
   header { background: #1565c0; color: #fff; padding: 14px 16px; font-size: 22px; font-weight: 700; text-align: center; }
   main { flex: 1; overflow: auto; padding: 16px; }
   .screen { display: none; flex-direction: column; gap: 14px; min-height: 100%; }
@@ -37,7 +38,7 @@
   .filters { display: flex; gap: 8px; }
   .filters button { flex: 1; padding: 14px 6px; font-size: 17px; font-weight: 700; border-radius: 12px; border: 3px solid #b0bec5; background: #fff; color: #1b2430; }
   .filters button.sel { border-color: #1565c0; background: #e3f0ff; }
-  #preview { width: 100%; max-height: calc(100vh - 330px); object-fit: contain; border-radius: 8px; background: #fff; box-shadow: 0 1px 4px rgba(0,0,0,.2); }
+  #preview { width: 100%; max-height: calc(100vh - 270px); object-fit: contain; border-radius: 8px; background: #fff; box-shadow: 0 1px 4px rgba(0,0,0,.2); }
   .pages { display: grid; grid-template-columns: repeat(2, 1fr); gap: 12px; }
   .page { position: relative; background: #fff; border-radius: 10px; padding: 6px; box-shadow: 0 1px 4px rgba(0,0,0,.2); }
   .page img { width: 100%; display: block; border-radius: 6px; }
@@ -56,7 +57,7 @@
 </head>
 <body>
 <header>📄 Mi Escáner</header>
-<main>
+<main id="main">
 
   <!-- Pantalla 1: inicio / lista de páginas -->
   <section id="sHome" class="screen on">
@@ -105,8 +106,9 @@
     </div>
     <img id="preview" alt="Vista previa">
     <div class="spacer"></div>
-    <div class="actions">
-      <button class="btn green" id="btnKeep"><span class="ic">✔</span>Guardar página</button>
+    <div class="actions row">
+      <button class="btn grey small" id="btnFilterCancel">✖ Cancelar</button>
+      <button class="btn green" id="btnKeep">✔ Guardar</button>
     </div>
   </section>
 
@@ -128,7 +130,20 @@ let filter = "doc";
 const MAX_SRC = 2200, MAX_OUT = 1800;
 
 const $ = id => document.getElementById(id);
-function show(id) { document.querySelectorAll(".screen").forEach(s => s.classList.toggle("on", s.id === id)); window.scrollTo(0,0); }
+function show(id) {
+  document.querySelectorAll(".screen").forEach(s => s.classList.toggle("on", s.id === id));
+  document.body.classList.toggle("editing", id !== "sHome");
+  // botón "atrás" del móvil: una sola entrada extra en el historial mientras se edita
+  if (id !== "sHome") { if (history.state && history.state.edit) history.replaceState({ edit: 1 }, ""); else history.pushState({ edit: 1 }, ""); }
+  $("main").scrollTop = 0;
+}
+function current() { return document.querySelector(".screen.on").id; }
+function cancelPhoto() { nextInQueue(); }   // descarta esta foto y sigue (o vuelve al inicio)
+window.addEventListener("popstate", () => {
+  const c = current();
+  if (c === "sFilter") { show("sCrop"); setupCrop(); }
+  else if (c === "sCrop") { nextInQueue(); }
+});
 function busy(on, txt) { $("busy").textContent = txt || "Un momento…"; $("busy").classList.toggle("on", on); }
 const nextFrame = () => new Promise(r => setTimeout(r, 30));
 
@@ -205,7 +220,7 @@ function polyArea(q){ let a=0; for(let i=0;i<4;i++){const [x1,y1]=q[i],[x2,y2]=q
 let disp = 1;
 function setupCrop() {
   const wrap = $("cropWrap"), cv = $("cropCanvas");
-  const maxW = Math.min(window.innerWidth - 32, 700), maxH = window.innerHeight - 230;
+  const maxW = Math.min(window.innerWidth - 32, 700), maxH = window.innerHeight - 180;
   disp = Math.min(maxW / srcImg.width, maxH / srcImg.height);
   wrap.style.width = srcImg.width*disp + "px"; wrap.style.height = srcImg.height*disp + "px";
   cv.width = Math.round(srcImg.width*disp); cv.height = Math.round(srcImg.height*disp);
@@ -230,7 +245,8 @@ function drawCrop() {
   x.strokeStyle = "#42a5f5"; x.lineWidth = 3; x.beginPath(); q.forEach(([a,b],i)=> i?x.lineTo(a,b):x.moveTo(a,b)); x.closePath(); x.stroke();
   $("cropWrap").querySelectorAll(".handle").forEach((h, i) => { h.style.left = q[i][0] + "px"; h.style.top = q[i][1] + "px"; });
 }
-$("btnCropCancel").onclick = () => nextInQueue();
+$("btnCropCancel").onclick = () => cancelPhoto();
+$("btnFilterCancel").onclick = () => cancelPhoto();
 $("btnCropOk").onclick = async () => {
   busy(true, "Enderezando la hoja…"); await nextFrame();
   warped = warp(srcImg, corners);
